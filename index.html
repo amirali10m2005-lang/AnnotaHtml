@@ -462,7 +462,7 @@
   .mode-bar{position:fixed;z-index:70;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:calc(100vw - 24px);padding:6px 6px 6px 14px;border-radius:999px;background:var(--accent);color:#fff;font-size:13px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.25);}
   .mode-bar[hidden]{display:none;}
   .mode-bar .mb-done{flex:0 0 auto;min-height:30px;padding:0 14px;border:0;border-radius:999px;background:#fff;color:var(--accent-strong);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;}
-  #arrowEdit{position:fixed;z-index:80;width:264px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.22);font-size:13px;}
+  #arrowEdit{position:fixed;z-index:80;width:288px;max-height:calc(100vh - 16px);overflow:auto;max-width:calc(100vw - 16px);display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.22);font-size:13px;}
   #arrowEdit[hidden]{display:none;}
   #arrowEdit .ae-title{font-weight:700;line-height:1.6;overflow-wrap:anywhere;}
   #arrowEdit .ae-styles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
@@ -474,6 +474,12 @@
   #arrowEdit .ae-input{min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font:inherit;}
   #arrowEdit .ae-actions{display:flex;gap:8px;justify-content:space-between;}
   #arrowEdit .ae-actions button{min-height:36px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font:inherit;cursor:pointer;}
+  #arrowEdit .ae-place{display:flex;flex-direction:column;gap:6px;}
+  #arrowEdit .ae-row{display:flex;align-items:center;gap:8px;}
+  #arrowEdit .ae-row-t{flex:0 0 72px;font-size:11.5px;color:var(--muted,var(--text));}
+  #arrowEdit .ae-seg{flex:1;display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:9px;}
+  #arrowEdit .ae-opt{flex:1;min-height:26px;padding:0 4px;border:0;border-radius:7px;background:transparent;color:var(--text);font:inherit;font-size:11.5px;cursor:pointer;}
+  #arrowEdit .ae-opt[aria-pressed="true"]{background:var(--accent);color:#fff;font-weight:700;}
   #arrowEdit .ae-del{color:#b91c1c;}
   #arrowEdit .ae-ok{background:var(--accent)!important;border-color:var(--accent)!important;color:#fff!important;font-weight:700;}
   #annPanel .ap-copy{width:100%;min-height:38px;border:1px solid var(--line);border-radius:12px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer;}
@@ -11861,9 +11867,11 @@ const annotationHandles = (() => {
 
 
 <script data-bundled-from="src/editor/overlay.js">
-/* View-only overlay inside a document frame: one fixed layer that painters (sequence badges, relation arrows) draw into.
-   The layer sits outside <body> (history snapshots never contain it), is marked data-annota-overlay (removed on save) and never
-   writes anything into the text. This module owns what every painter would otherwise repeat: creating the layer, the zoom
+/* View-only overlay inside a document frame: fixed layers that painters (sequence badges, relation arrows) draw into.
+   Every painter gets its own layer, plus one shared top layer for controls that must stay solid. The layers sit outside <body>
+   (history snapshots never contain them), are marked data-annota-overlay (removed on save) and never write anything into the
+   text. A painter that asks for blend has its layer multiply (screen on a dark page) into the document, so the text reads as if
+   it lay on top of the marks. This module owns what every painter would otherwise repeat: creating the layers, the zoom
    correction, re-painting when text moves (mutations, scroll, resize, zoom, fonts) and the print hooks. */
 (() => {
   'use strict';
@@ -11873,26 +11881,27 @@ const annotationHandles = (() => {
 
   const BASE_CSS = `
 .ann-ov-layer{position:fixed;inset:0;z-index:2147483000;pointer-events:none;margin:0;padding:0;border:0;background:none;}
-.ann-ov-slot{position:absolute;inset:0;pointer-events:none;}
 html.ann-annotations-hidden .ann-ov-layer{display:none;}
 @media print{.ann-ov-layer{display:none!important;}}
 `;
 
-  /* A painter: { name, css, attrs, attach(d), render(ctx), printStart(d), printEnd(d) }.
-     Painters earlier in the list sit below later ones. ctx = { d, root, vw, vh, data }; data is true when annotations changed. */
+  /* A painter: { name, css, attrs, blend, attach(d), render(ctx), printStart(d), printEnd(d) }.
+     Painters earlier in the list sit below later ones. ctx = { d, root, top, vw, vh, data }: root is the painter's own layer, top the
+     shared layer above all painters; data is true when annotations changed. */
   function register(p) {
     if (painters.some(x => x.name === p.name)) throw new Error('Overlay painter already registered: ' + p.name);
     painters.push(p);
   }
 
-  /* Where a highlight sits in its block: the side text starts from, the room left beside it, whether it opens its line. */
+  /* Where a highlight sits in its block: the side text starts from, the room left beside it, whether it opens its line, the block and its line pitch. */
   function anchor(d, spans, vw) {
     const first = spans[0], r = first.getClientRects()[0];
     if (!r || !(r.width || r.height)) return null;
     const block = first.closest('p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,dd,dt,pre,div,section,article') || d.body;
     const cs = d.defaultView.getComputedStyle(block), rtl = cs.direction === 'rtl', br = block.getBoundingClientRect();
     const start = rtl ? br.right - (parseFloat(cs.paddingRight) || 0) : br.left + (parseFloat(cs.paddingLeft) || 0);
-    return { r, rtl, start, room: rtl ? vw - start : start, atLineStart: Math.abs((rtl ? r.right : r.left) - start) <= 14, inList: block.tagName === 'LI' };
+    const fs = parseFloat(cs.fontSize) || 16, lineH = parseFloat(cs.lineHeight) || fs * 1.3;   // 'normal' is not a number
+    return { r, rtl, start, room: rtl ? vw - start : start, atLineStart: Math.abs((rtl ? r.right : r.left) - start) <= 14, inList: block.tagName === 'LI', block, lineH };
   }
 
   /* The spans of one annotation group (a group may be split across several elements). */
@@ -11907,29 +11916,41 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
     spans.forEach(s => s.animate([{ outline: '3px solid #ff9800', outlineOffset: '2px' }, { outline: '3px solid rgba(255,152,0,0)', outlineOffset: '2px' }], { duration: 1300, easing: 'ease-out' }));
   }
 
-  function ensureLayer(st) {
-    if (st.layer && st.layer.isConnected) return;
-    const d = st.d;
-    st.layer = d.createElement('div');
-    st.layer.className = 'ann-ov-layer'; st.layer.setAttribute(OVERLAY, ''); st.layer.setAttribute('contenteditable', 'false');
+  function ensureLayers(st) {
+    if (st.layers && st.layers.every(l => l.isConnected)) return;
+    const d = st.d, make = name => {
+      const l = d.createElement('div');
+      l.className = 'ann-ov-layer'; l.setAttribute(OVERLAY, ''); l.setAttribute('contenteditable', 'false'); l.setAttribute('data-slot', name);
+      d.documentElement.appendChild(l);
+      return l;
+    };
+    st.layers = [];
     st.slots = new Map();
-    painters.forEach(p => {
-      const s = d.createElement('div');
-      s.className = 'ann-ov-slot'; s.setAttribute('data-slot', p.name);
-      st.layer.appendChild(s); st.slots.set(p.name, s);
-    });
-    d.documentElement.appendChild(st.layer);
+    painters.forEach(p => { const l = make(p.name); st.slots.set(p.name, l); st.layers.push(l); });
+    st.top = make('top'); st.layers.push(st.top);
+  }
+
+  /* The colour the page paints behind its text, to tell a light page (multiply) from a dark one (screen). */
+  function pageIsDark(d) {
+    const view = d.defaultView;
+    for (const e of [d.body, d.documentElement]) {
+      const m = view.getComputedStyle(e).backgroundColor.match(/[\d.]+/g);
+      if (!m || (m.length > 3 && parseFloat(m[3]) < 0.5)) continue;
+      return 0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2] < 110;
+    }
+    return false;
   }
 
   function render(st) {
     const d = st.d, view = d.defaultView;
     if (!d.body || !d.documentElement || !view) return;   // a document of a closed tab has no window any more
-    ensureLayer(st);
-    // Page zoom is html{zoom}: rects come back in screen pixels, so the layer cancels the zoom and marks keep their size.
-    const z = parseFloat(view.getComputedStyle(d.documentElement).zoom) || 1;
-    st.layer.style.zoom = z === 1 ? '' : String(1 / z);
+    ensureLayers(st);
+    // Page zoom is html{zoom}: rects come back in screen pixels, so the layers cancel the zoom and marks keep their size.
+    const z = parseFloat(view.getComputedStyle(d.documentElement).zoom) || 1, blend = pageIsDark(d) ? 'screen' : 'multiply';
+    st.layers.forEach(l => { l.style.zoom = z === 1 ? '' : String(1 / z); });
+    painters.forEach(p => { st.slots.get(p.name).style.mixBlendMode = p.blend ? blend : ''; });
     const data = st.data; st.data = false;
-    const ctx = { d, vw: d.documentElement.clientWidth, vh: d.documentElement.clientHeight, data };
+    const ctx = { d, top: st.top, vw: d.documentElement.clientWidth, vh: d.documentElement.clientHeight, data };
     painters.forEach(p => p.render(Object.assign({ root: st.slots.get(p.name) }, ctx)));
   }
   function schedule(st) {
@@ -11948,7 +11969,7 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
   function attach(d) {
     if (!d || !d.documentElement || !d.body || states.has(d)) return;
     const view = d.defaultView;
-    const st = { d, layer: null, slots: null, raf: 0, data: false };
+    const st = { d, layers: null, slots: null, top: null, raf: 0, data: false };
     states.set(d, st);
     const style = d.createElement('style');
     style.id = 'ann-ov-style'; style.setAttribute(OVERLAY, '');
@@ -12035,17 +12056,25 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
 
 <script data-bundled-from="src/editor/arrows.js">
 /* Relation arrows between annotation groups ("A causes B").
-   Model: data-links on every span of the SOURCE group: a JSON list [{t: target gid, s: p|d|a, l: label}], next to data-ann.
-   s is the line style (p plain, d dashed, a second colour). The arrow belongs to its source, so deleting the source takes the
-   arrow with it, an arrow whose target is gone is ignored (and dropped on the next change), and undo restores both.
-   View: SVG painted into the shared overlay. Arrows run through the margin beside the text; two highlights on one line get a
-   small arc above the line; a far end outside the screen gets a "go to" chip. Where a page has no margin (a phone) the
-   margin arrows are not drawn and the panel says why. Numbered sequences can also ask for arrows between their numbers. */
+   Model: data-links on every span of the SOURCE group: a JSON list [{t: target gid, s: p|d|a, l: label, ...}], next to data-ann.
+   s is the line style (p plain, d dashed, a second colour). Optional keys choose where the arrow touches each highlight:
+   fp / tp = the point along the text (f first, m middle, l last) at the start / end, fs / ts = the edge (t top, b bottom), and
+   m = the route (d direct, m through the margin). A missing key means automatic. The arrow belongs to its source, so deleting
+   the source takes the arrow with it, an arrow whose target is gone is ignored (and dropped on the next change), and undo
+   restores both.
+   View: SVG painted into the shared overlay, blended into the page so the text stays on top. Automatic routes: highlights on
+   neighbouring lines get a short straight arrow, two highlights on one line a small arc inside the gap between lines, anything
+   else runs through the margin beside the text; a far end outside the screen gets a "go to" chip. Where a page has no margin
+   (a phone) the margin arrows are not drawn and the panel says why. Numbered sequences can also ask for arrows between their
+   numbers; those keep the fixed first-point, top-edge attachment. */
 (() => {
   'use strict';
   const app = window.AnnotaApp;
   const LINKS = 'data-links';
   const STYLES = ['p', 'd', 'a'];
+  /* Saved key, arrow field, allowed values. An empty field is automatic and is never written. */
+  const FIELDS = [['fp', 'fromPos', ['f', 'm', 'l']], ['fs', 'fromSide', ['t', 'b']], ['tp', 'toPos', ['f', 'm', 'l']], ['ts', 'toSide', ['t', 'b']], ['m', 'path', ['d', 'm']]];
+  const AUTO_FIELDS = Object.fromEntries(FIELDS.map(x => [x[1], '']));
   const COLOR = { p: '#5456d6', d: '#5456d6', a: '#c2410c' };
   const NS = 'http://www.w3.org/2000/svg';
   const LANE0 = 40, LANE_GAP = 9;   // first lane's distance from the text edge, and between lanes
@@ -12084,7 +12113,9 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
         const key = from + '>' + l.t;
         if (l.t === from || !live.has(l.t) || seen.has(key)) return;
         seen.add(key);
-        out.push({ id: key, from, to: l.t, style: STYLES.includes(l.s) ? l.s : 'p', label: typeof l.l === 'string' ? l.l : '', auto: false });
+        const arrow = { id: key, from, to: l.t, style: STYLES.includes(l.s) ? l.s : 'p', label: typeof l.l === 'string' ? l.l : '', auto: false };
+        FIELDS.forEach(([k, name, ok]) => { arrow[name] = ok.includes(l[k]) ? l[k] : ''; });
+        out.push(arrow);
       });
     });
     return out;
@@ -12096,14 +12127,14 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
       if (!s.flow) return;
       for (let i = 0; i + 1 < s.items.length; i++) {
         const id = s.items[i].gid + '>' + s.items[i + 1].gid;
-        if (!have.has(id)) out.push({ id: 'seq:' + id, from: s.items[i].gid, to: s.items[i + 1].gid, style: 'p', label: '', auto: true, color: s.color });
+        if (!have.has(id)) out.push(Object.assign({ id: 'seq:' + id, from: s.items[i].gid, to: s.items[i + 1].gid, style: 'p', label: '', auto: true, color: s.color }, AUTO_FIELDS));
       }
     });
     return out;
   }
   function write(d, from, arrows) {
     spansOf(d, from).forEach(s => {
-      if (arrows.length) s.setAttribute(LINKS, JSON.stringify(arrows.map(a => { const o = { t: a.to }; if (a.style !== 'p') o.s = a.style; if (a.label) o.l = a.label; return o; })));
+      if (arrows.length) s.setAttribute(LINKS, JSON.stringify(arrows.map(a => { const o = { t: a.to }; if (a.style !== 'p') o.s = a.style; if (a.label) o.l = a.label; FIELDS.forEach(([k, name]) => { if (a[name]) o[k] = a[name]; }); return o; })));
       else s.removeAttribute(LINKS);
     });
   }
@@ -12143,9 +12174,9 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
     const cur = d && list(d).find(a => a.from === from && a.to === to);
     if (!cur) return false;
     const next = Object.assign({}, cur, patch);
-    if (!STYLES.includes(next.style)) return false;
+    if (!STYLES.includes(next.style) || FIELDS.some(([, name, ok]) => next[name] && !ok.includes(next[name]))) return false;
     next.label = (next.label || '').trim();
-    if (next.style === cur.style && next.label === cur.label) return false;
+    if (['style', 'label'].concat(FIELDS.map(x => x[1])).every(name => next[name] === cur[name])) return false;
     commit(d, () => write(d, from, outgoing(d, from).map(a => (a.to === to ? next : a))));
     return true;
   }
@@ -12216,13 +12247,36 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
   const short = (t, n = 18) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
   const f = n => Math.round(n * 10) / 10;
 
-  /* Endpoint of an arrow: where it touches a highlight, and the margin beside it. */
+  /* ---------- geometry ---------- */
+  const LINE_ROOM = 14, STUB_MIN = 10, HEAD = 9;
+  /* One end of an arrow: the highlight's line fragments (a highlight can wrap), the margin beside its text and its line pitch. */
   function endpoint(d, gid, vw, scrollY) {
     const a = overlay().anchor(d, spansOf(d, gid), vw);
     if (!a) return null;
-    const dir = a.rtl ? 1 : -1;   // from the text edge out into the margin
-    return Object.assign(a, { dir, x: a.rtl ? a.r.right : a.r.left, y: a.atLineStart ? a.r.top + a.r.height / 2 : a.r.top + 1, docY: a.r.top + scrollY });
+    const frags = [];
+    spansOf(d, gid).forEach(s => { for (const r of s.getClientRects()) if (r.width > 0.5) frags.push(r); });
+    if (!frags.length) return null;
+    return Object.assign(a, { dir: a.rtl ? 1 : -1, first: frags[0], last: frags[frags.length - 1], docY: frags[0].top + scrollY });
   }
+  /* A point on a highlight: along the text (f first, m middle, l last, in reading direction) on its top or bottom edge. */
+  function place(E, pos, side) {
+    const r = side === 'b' ? E.last : E.first;
+    return { x: pos === 'm' ? r.left + r.width / 2 : (pos === 'f') === E.rtl ? r.right : r.left, edge: side === 'b' ? r.bottom + 1 : r.top - 1, out: side === 'b' ? 1 : -1 };
+  }
+  /* Free space above and below a highlight's line: the gap to the neighbouring lines, plus the gap to the neighbouring block at the block's edge. */
+  function freeRoom(E) {
+    if (E.free) return E.free;
+    const cs = E.block.ownerDocument.defaultView.getComputedStyle(E.block), br = E.block.getBoundingClientRect();
+    const gap = Math.max(0, E.lineH - E.first.height), prev = E.block.previousElementSibling, next = E.block.nextElementSibling;
+    const atTop = E.first.top - (br.top + (parseFloat(cs.paddingTop) || 0)) < gap / 2 + E.first.height * 0.5;
+    const atBottom = br.bottom - (parseFloat(cs.paddingBottom) || 0) - E.last.bottom < gap / 2 + E.last.height * 0.5;
+    return (E.free = {
+      t: gap + (atTop && prev ? Math.max(0, br.top - prev.getBoundingClientRect().bottom) : 0),
+      b: gap + (atBottom && next ? Math.max(0, next.getBoundingClientRect().top - br.bottom) : 0)
+    });
+  }
+  /* How far an arrow runs out of a line before it turns: clear of the highlight, inside the gap between lines. */
+  const stubOf = E => Math.min(LINE_ROOM, Math.max(STUB_MIN, (E.lineH - E.first.height) * 0.55));
 
   /* Margin lanes: arrows whose vertical spans overlap get different lanes, so parallel arrows never share a line. */
   function assignLanes(items) {
@@ -12234,19 +12288,38 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
     });
   }
 
-  function geometry(A, B) {
-    const same = Math.abs(A.docY - B.docY) < Math.max(A.r.height, B.r.height) * 0.8;
-    if (same) {
-      const x1 = A.r.left + A.r.width / 2, x2 = B.r.left + B.r.width / 2, y = Math.min(A.r.top, B.r.top) - 2;
-      const h = 10 + Math.min(26, Math.abs(x1 - x2) * 0.25), cx = (x1 + x2) / 2, cy = y - h;
-      const ang = Math.atan2(cy - y, cx - x2);   // direction from the tip back along the curve's last tangent
-      return { kind: 'arc', d: 'M' + f(x1) + ' ' + f(y) + ' Q' + f(cx) + ' ' + f(cy) + ' ' + f(x2) + ' ' + f(y), tip: { x: x2, y }, ang, mid: { x: cx, y: (y + cy) / 2 }, margin: false };
+  /* How one arrow runs. Automatic: neighbouring lines get a straight arrow, one line an arc, anything else the margin. A sequence's
+     arrow (auto) always takes the margin or the arc and keeps the first point of the top edge. */
+  function geometry(a, A, B, sy) {
+    const same = Math.abs(A.docY - B.docY) < Math.max(A.first.height, B.first.height) * 0.8, below = B.docY > A.docY;
+    const path = a.auto ? 'm' : a.path;
+    if (same && path !== 'm') {
+      const ca = A.first.left + A.first.width / 2, cb = B.first.left + B.first.width / 2, aBefore = A.rtl ? ca > cb : ca < cb;
+      const room = side => Math.min(freeRoom(A)[side], freeRoom(B)[side]);
+      const side = a.auto ? 't' : a.fromSide || a.toSide || (room('t') >= room('b') ? 't' : 'b');
+      const P = place(A, a.auto ? 'm' : a.fromPos || (aBefore ? 'l' : 'f'), side), Q = place(B, a.auto ? 'm' : a.toPos || (aBefore ? 'f' : 'l'), side);
+      const y = side === 't' ? Math.min(P.edge, Q.edge) : Math.max(P.edge, Q.edge);
+      const hh = Math.max(5, Math.min(10 + Math.min(26, Math.abs(P.x - Q.x) * 0.25), room(side) - 2)), cx = (P.x + Q.x) / 2, cy = y + P.out * hh;
+      return { margin: false, d: 'M' + f(P.x) + ' ' + f(y) + ' Q' + f(cx) + ' ' + f(cy) + ' ' + f(Q.x) + ' ' + f(y), tip: { x: Q.x, y }, ang: Math.atan2(cy - y, cx - Q.x), mid: { x: cx, y: (y + cy) / 2 } };
     }
-    return { kind: 'margin', margin: true };
+    const gapBetween = below ? B.first.top - A.last.bottom : A.first.top - B.last.bottom;
+    if (path === 'd' || (!path && gapBetween >= -1 && gapBetween <= A.lineH * 1.3)) {
+      const sa = a.fromSide || (below ? 'b' : 't'), sb = a.toSide || (below ? 't' : 'b');
+      let best = null;   // the closest pair of points; on a tie the end of the first text to the start of the second
+      (a.fromPos ? [a.fromPos] : ['l', 'm', 'f']).forEach(pa => (a.toPos ? [a.toPos] : ['f', 'm', 'l']).forEach(pb => {
+        const P = place(A, pa, sa), Q = place(B, pb, sb), len = Math.hypot(P.x - Q.x, P.edge - Q.edge);
+        if (!best || len < best.len - 0.5) best = { P, Q, len };
+      }));
+      const { P, Q, len } = best, ux = (Q.x - P.x) / (len || 1), uy = (Q.edge - P.edge) / (len || 1), cut = len > HEAD + 2 ? HEAD - 2 : 0;
+      return { margin: false, direct: true, d: 'M' + f(P.x) + ' ' + f(P.edge) + ' L' + f(Q.x - ux * cut) + ' ' + f(Q.edge - uy * cut), tip: { x: Q.x, y: Q.edge }, ang: Math.atan2(-uy, -ux), mid: { x: (P.x + Q.x) / 2, y: (P.edge + Q.edge) / 2 } };
+    }
+    const sa = a.fromSide || (!a.auto && below ? 'b' : 't'), sb = a.toSide || (!a.auto && !below ? 'b' : 't');
+    const P = place(A, a.fromPos || 'f', sa), Q = place(B, a.toPos || 'f', sb);
+    return { margin: true, P, Q, lo: Math.min(P.edge, Q.edge) + sy, hi: Math.max(P.edge, Q.edge) + sy };
   }
 
   function paint(ctx) {
-    const { d, root, vw, vh } = ctx, st = states.get(d);
+    const { d, root, top, vw, vh } = ctx, st = states.get(d);
     if (!st) return;
     const view = d.defaultView, sy = view.scrollY || 0;
     if (!st.svg) {
@@ -12260,8 +12333,7 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
     arrows.forEach(a => {
       const A = P(a.from), B = P(a.to);
       if (!A || !B) return;
-      const g = geometry(A, B);
-      rows.push(Object.assign({ a, A, B, lo: Math.min(A.docY, B.docY), hi: Math.max(A.docY, B.docY) }, g));
+      rows.push(Object.assign({ a, A, B }, geometry(a, A, B, sy)));
     });
     assignLanes(rows.filter(r => r.margin));
     const seen = new Set(); let hidden = 0;
@@ -12272,14 +12344,14 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
         const dir = A.dir, edge = dir > 0 ? Math.max(A.start, B.start) : Math.min(A.start, B.start), room = Math.min(A.room, B.room);
         const off = LANE0 + r.lane * LANE_GAP;
         if (room < off + 8) { hidden++; return; }
-        const lx = edge + dir * off, yA = A.y, yB = B.y, sg = yB > yA ? 1 : -1, rad = Math.min(6, Math.abs(yB - yA) / 2 - 1);
-        const xB = B.x + dir * 3;
-        dAttr = 'M' + f(A.x + dir * 3) + ' ' + f(yA) + ' H' + f(lx - dir * Math.max(rad, 0)) +
+        // out of the line into the gap between lines, along the gap to the lane, down the lane, back along the gap, into the other line
+        const { P, Q } = r, lx = edge + dir * off, yA = P.edge + P.out * stubOf(A), yB = Q.edge + Q.out * stubOf(B), sg = yB > yA ? 1 : -1, rad = Math.min(6, Math.abs(yB - yA) / 2 - 1);
+        dAttr = 'M' + f(P.x) + ' ' + f(P.edge) + ' V' + f(yA) + ' H' + f(lx - dir * Math.max(rad, 0)) +
           (rad > 1 ? ' Q' + f(lx) + ' ' + f(yA) + ' ' + f(lx) + ' ' + f(yA + sg * rad) + ' V' + f(yB - sg * rad) + ' Q' + f(lx) + ' ' + f(yB) + ' ' + f(lx - dir * rad) + ' ' + f(yB) : ' V' + f(yB)) +
-          ' H' + f(xB + dir * 7);
-        tip = { x: xB, y: yB }; ang = dir > 0 ? 0 : Math.PI;   // the head points back along the line, into the margin
-        const top = Math.max(Math.min(yA, yB), 0), bot = Math.min(Math.max(yA, yB), vh);
-        mid = { x: lx, y: bot > top ? (top + bot) / 2 : (yA + yB) / 2 };
+          ' H' + f(Q.x) + ' V' + f(Q.edge + Q.out * HEAD);
+        tip = { x: Q.x, y: Q.edge }; ang = Q.out > 0 ? Math.PI / 2 : -Math.PI / 2;   // the head points back along the line, out of the highlight
+        const lo = Math.max(Math.min(yA, yB), 0), hi = Math.min(Math.max(yA, yB), vh);
+        mid = { x: lx, y: hi > lo ? (lo + hi) / 2 : (yA + yB) / 2 };
         const aOff = yA < 0 || yA > vh, bOff = yB < 0 || yB > vh;
         if (aOff !== bOff) chipGo = { gid: aOff ? a.from : a.to, from: aOff, x: lx, y: (aOff ? yA : yB) < 0 ? 16 : vh - 16 };
       } else { dAttr = r.d; tip = r.tip; ang = r.ang; }
@@ -12306,14 +12378,16 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
       const title = text(d, a.from) + ' ← ' + text(d, a.to);
       // label chip
       if (a.label) {
-        if (!it.label) { it.label = d.createElement('button'); it.label.type = 'button'; it.label.className = 'ann-arrow-chip'; it.label.addEventListener('mousedown', e => e.preventDefault()); it.label.addEventListener('click', e => { e.stopPropagation(); if (!editing && it.a && !it.a.auto) app.features.arrowEditor.open({ from: it.a.from, to: it.a.to, x: e.clientX, y: e.clientY, doc: d }); }); root.appendChild(it.label); }
+        if (!it.label) { it.label = d.createElement('button'); it.label.type = 'button'; it.label.className = 'ann-arrow-chip'; it.label.addEventListener('mousedown', e => e.preventDefault()); it.label.addEventListener('click', e => { e.stopPropagation(); if (!editing && it.a && !it.a.auto) app.features.arrowEditor.open({ from: it.a.from, to: it.a.to, x: e.clientX, y: e.clientY, doc: d }); }); top.appendChild(it.label); }
         it.label.textContent = short(a.label, 24); it.label.style.setProperty('--c', color);
-        it.label.style.left = f(mid.x) + 'px'; it.label.style.top = f(mid.y) + 'px'; it.label.hidden = false;
+        it.label.hidden = false;
+        // a short straight arrow is no longer than its chip is wide, so the chip sits beside it, towards the margin
+        it.label.style.left = f(r.direct ? mid.x + A.dir * (it.label.offsetWidth / 2 + 10) : mid.x) + 'px'; it.label.style.top = f(mid.y) + 'px';
         it.label.title = a.label + ' — ' + L('برای ویرایش کلیک کن', 'click to edit'); it.label.style.pointerEvents = editing ? 'none' : '';
       } else if (it.label) it.label.hidden = true;
       // "go to" chip for an end that is off screen
       if (chipGo) {
-        if (!it.go) { it.go = d.createElement('button'); it.go.type = 'button'; it.go.className = 'ann-arrow-chip'; it.go.setAttribute('data-go', ''); it.go.addEventListener('mousedown', e => e.preventDefault()); it.go.addEventListener('click', e => { e.stopPropagation(); if (it.goGid) overlay().reveal(it.goGid, d); }); root.appendChild(it.go); }
+        if (!it.go) { it.go = d.createElement('button'); it.go.type = 'button'; it.go.className = 'ann-arrow-chip'; it.go.setAttribute('data-go', ''); it.go.addEventListener('mousedown', e => e.preventDefault()); it.go.addEventListener('click', e => { e.stopPropagation(); if (it.goGid) overlay().reveal(it.goGid, d); }); top.appendChild(it.go); }
         it.goGid = chipGo.gid;
         it.go.textContent = (chipGo.from ? L('از «', 'From “') : L('برو به «', 'Go to “')) + short(text(d, chipGo.gid), 16) + (chipGo.from ? L('»', '”') : L('»', '”'));
         it.go.style.setProperty('--c', color); it.go.style.left = f(chipGo.x) + 'px'; it.go.style.top = f(chipGo.y) + 'px'; it.go.hidden = false;
@@ -12360,7 +12434,7 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
     states.set(d, { d, svg: null, items: new Map(), sig: '', hidden: 0, data: false });
     d.addEventListener('click', e => onDocClick(d, e), true);
   }
-  overlay().register({ name: 'arrows', css: CSS, attrs: [LINKS], attach, render: paint, printStart, printEnd });
+  overlay().register({ name: 'arrows', blend: true, css: CSS, attrs: [LINKS], attach, render: paint, printStart, printEnd });
 
   const api = Object.freeze({
     list, all, add, update, remove, outgoing, startMode, endMode, isMode: () => !!mode, status, emphasize, STYLES,
@@ -12375,8 +12449,8 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
 </script>
 
 <script data-bundled-from="src/editor/arrow-editor.js">
-/* Small popover to change one arrow: its line style, an optional label, or delete it. Opened by clicking the arrow in the
-   document or its row in the "Links" panel. Every change is one undo step. */
+/* Small popover to change one arrow: its line style, where it starts and ends on each highlight, its route, an optional label,
+   or delete it. Opened by clicking the arrow in the document or its row in the "Links" panel. Every change is one undo step. */
 (() => {
   'use strict';
   const app = window.AnnotaApp;
@@ -12389,18 +12463,32 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
     d: '<path d="M3 10h5M12 10h5M21 10h3" stroke-width="2.2" stroke-linecap="round"/><path d="M26 10l-5-3.5v7z" stroke="none" fill="currentColor"/>',
     a: '<path d="M3 10h22" stroke-width="2.2" stroke-linecap="round"/><path d="M25 10l-5-3.5v7z" stroke="none" fill="currentColor"/>'
   };
+  /* Placement rows: the arrow field, its title, and the choices (value '' is automatic). */
+  const AUTO = ['', 'خودکار', 'Auto'];
+  const POS = [AUTO, ['f', 'اول', 'First'], ['m', 'وسط', 'Middle'], ['l', 'آخر', 'Last']];
+  const SIDE = [AUTO, ['t', 'بالا', 'Top'], ['b', 'پایین', 'Bottom']];
+  const ROWS = [
+    ['fromPos', 'نقطهٔ شروع', 'Start point', POS], ['fromSide', 'لبهٔ شروع', 'Start edge', SIDE],
+    ['toPos', 'نقطهٔ پایان', 'End point', POS], ['toSide', 'لبهٔ پایان', 'End edge', SIDE],
+    ['path', 'مسیر', 'Route', [AUTO, ['d', 'مستقیم', 'Straight'], ['m', 'از حاشیه', 'Via margin']]]
+  ];
   let box = null, cur = null;   // cur = { from, to, doc }
 
   function build() {
     box = document.createElement('div');
     box.id = 'arrowEdit'; box.setAttribute('role', 'dialog'); box.hidden = true;
-    box.innerHTML = '<div class="ae-title"></div><div class="ae-styles" role="group"></div>' +
+    box.innerHTML = '<div class="ae-title"></div><div class="ae-styles" role="group"></div><div class="ae-place"></div>' +
       '<label class="ae-label"><span class="ae-label-t"></span><input type="text" class="ae-input" maxlength="60" autocomplete="off"></label>' +
       '<div class="ae-actions"><button type="button" class="ae-del"></button><button type="button" class="ae-ok"></button></div>';
     box.querySelector('.ae-styles').innerHTML = arrows().STYLES.map(s =>
       '<button type="button" class="ae-style" data-style="' + s + '" aria-pressed="false" style="--c:' + arrows().colorOf(s) + '"><svg viewBox="0 0 28 20" width="28" height="20" fill="none" stroke="currentColor" aria-hidden="true">' + PREVIEW[s] + '</svg><span></span></button>').join('');
+    box.querySelector('.ae-place').innerHTML = ROWS.map(([name, , , opts]) =>
+      '<div class="ae-row" role="group" data-field="' + name + '"><span class="ae-row-t"></span><span class="ae-seg">' +
+      opts.map(o => '<button type="button" class="ae-opt" data-value="' + o[0] + '" aria-pressed="false"></button>').join('') + '</span></div>').join('');
     document.body.appendChild(box);
     box.addEventListener('click', e => {
+      const ob = e.target.closest('.ae-opt');
+      if (ob && cur) { arrows().update(cur.from, cur.to, { [ob.closest('.ae-row').dataset.field]: ob.dataset.value }, cur.doc); sync(); return; }
       const sb = e.target.closest('.ae-style');
       if (sb && cur) { arrows().update(cur.from, cur.to, { style: sb.dataset.style }, cur.doc); sync(); return; }
       if (e.target.closest('.ae-del') && cur) { const c = cur; close(); arrows().remove(c.from, c.to, c.doc); return; }
@@ -12426,6 +12514,11 @@ html.ann-annotations-hidden .ann-ov-layer{display:none;}
     box.querySelectorAll('.ae-style').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.style === a.style)); b.querySelector('span').textContent = L(NAMES[b.dataset.style][0], NAMES[b.dataset.style][1]); });
     const t = g => short([...cur.doc.querySelectorAll('[data-ann="' + cur.doc.defaultView.CSS.escape(g) + '"]')].map(s => s.textContent).join('').replace(/\s+/g, ' ').trim());
     box.querySelector('.ae-title').textContent = t(a.from) + ' ← ' + t(a.to);
+    ROWS.forEach(([name, fa, e, opts]) => {
+      const row = box.querySelector('.ae-row[data-field="' + name + '"]');
+      row.querySelector('.ae-row-t').textContent = L(fa, e);
+      row.querySelectorAll('.ae-opt').forEach((b, i) => { b.textContent = L(opts[i][1], opts[i][2]); b.setAttribute('aria-pressed', String(opts[i][0] === a[name])); });
+    });
   }
 
   /* Opens at a point in the document frame (x, y) or beside a panel element (anchor). */
